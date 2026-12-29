@@ -1,0 +1,60 @@
+name: "ChatGPT Business · 좌석 및 요금"
+run-name: "ChatGPT Business · ${{ inputs.mode }}"
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "ChatGPT Business 전용 · 빈칸은 유지 · preview 조회 / apply 적용"
+        type: choice
+        required: true
+        default: preview
+        options: [preview, apply]
+      business_seats:
+        description: "ChatGPT Business · Business 좌석 수"
+        type: string
+        required: false
+      business_price_usd:
+        description: "ChatGPT Business · Business 1석 월 단가 · 세전 USD 정수"
+        type: string
+        required: false
+      billing_day:
+        description: "ChatGPT Business · 매월 결제일 (1~31)"
+        type: string
+        required: false
+      vat_rate:
+        description: "ChatGPT Business · VAT 비율 (10%는 0.10)"
+        type: string
+        required: false
+      safety_margin:
+        description: "ChatGPT Business · 환율 여유율 (3%는 0.03)"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-config-chatgpt
+  cancel-in-progress: false
+
+jobs:
+  update-config:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: astral-sh/setup-uv@v3
+      - name: Validate and update selected service
+        working-directory: notifier
+        env:
+          BILLING_SERVICE: chatgpt
+          PLAN_INPUTS: ${{ toJSON(inputs) }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: uv run --frozen python -m src.update_plan

@@ -1,60 +1,53 @@
-name: Update Config
-
-# KV 도메인 설정을 GitHub Actions UI에서 바로 변경합니다.
-# 터미널/wrangler CLI 없이 시트 구성·가격·운영 파라미터를 수정할 때 사용.
-#
-# 사용법: Actions 탭 → Update Config → Run workflow → 변경할 값 입력 → Run
-#   - 비워두면 해당 키는 변경하지 않습니다.
-#   - 변경 후 Workers/Notifier 재배포 없이 다음 실행부터 즉시 반영됩니다.
-#
-# 운영 파라미터 우선순위: KV > 코드 기본값(vat_rate=0.10, safety_margin=0.05, billing_day=15)
-# GitHub Variables(VAT_RATE, SAFETY_MARGIN, BILLING_DAY)는 더 이상 사용하지 않습니다.
-# 값을 바꾸려면 반드시 이 workflow로 KV를 갱신하세요 — 이중 소스로 인한 혼선을 방지합니다.
-
+name: "Claude Team · 좌석 및 요금"
+run-name: "Claude Team · ${{ inputs.mode }}"
 on:
   workflow_dispatch:
     inputs:
-      service:
-        description: 구독 서비스
+      mode:
+        description: "Claude Team 전용 · 빈칸은 유지 · preview 조회 / apply 적용"
         type: choice
         required: true
-        default: claude
-        options: [claude, chatgpt]
+        default: preview
+        options: [preview, apply]
       standard_seats:
-        description: '일반 시트 수 (예: 3) — 비워두면 변경 안 함'
-        required: false
+        description: "Claude Team · Standard 좌석 수"
         type: string
-      premium_seats:
-        description: 'Claude 전용 Premium 시트 수 (예: 2) — 비워두면 변경 안 함'
         required: false
-        type: string
       standard_price_usd:
-        description: '일반 시트 월 USD (예: 25) — 비워두면 변경 안 함'
-        required: false
+        description: "Claude Team · Standard 1석 월 단가 · 세전 USD 정수"
         type: string
+        required: false
+      premium_seats:
+        description: "Claude Team · Premium 좌석 수"
+        type: string
+        required: false
       premium_price_usd:
-        description: 'Claude 전용 Premium 시트 월 USD (예: 125) — 비워두면 변경 안 함'
-        required: false
+        description: "Claude Team · Premium 1석 월 단가 · 세전 USD 정수"
         type: string
-      safety_margin:
-        description: '안전 마진 (예: 0.03 = 3%) — 비워두면 변경 안 함'
         required: false
-        type: string
-      vat_rate:
-        description: '부가세율 (예: 0.10 = 10%) — 비워두면 변경 안 함'
-        required: false
-        type: string
       billing_day:
-        description: '매월 결제일 (예: 15) — 비워두면 변경 안 함'
-        required: false
+        description: "Claude Team · 매월 결제일 (1~31)"
         type: string
+        required: false
+      vat_rate:
+        description: "Claude Team · VAT 비율 (10%는 0.10)"
+        type: string
+        required: false
+      safety_margin:
+        description: "Claude Team · 환율 여유율 (2%는 0.02)"
+        type: string
+        required: false
+
+permissions:
+  contents: read
 
 concurrency:
-  group: update-config-${{ inputs.service }}
+  group: update-config-claude
   cancel-in-progress: false
 
 jobs:
   update-config:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -67,7 +60,7 @@ jobs:
       - name: Validate and update selected service
         working-directory: notifier
         env:
-          BILLING_SERVICE: ${{ inputs.service }}
+          BILLING_SERVICE: claude
           PLAN_INPUTS: ${{ toJSON(inputs) }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
