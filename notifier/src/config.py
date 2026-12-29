@@ -21,7 +21,7 @@ from .kv_reader import _fetch_kv_value, fetch_config_int, fetch_config_float
 
 
 @dataclass(frozen=True)
-class Config:
+class RateConfig:
     # Discord
     bot_token: str
     channel_id: str
@@ -34,13 +34,27 @@ class Config:
     # 한국수출입은행 환율 API
     koreaexim_api_key: str
 
+    @classmethod
+    def from_env(cls) -> RateConfig:
+        return cls(
+            bot_token=os.environ["DISCORD_BOT_TOKEN"],
+            channel_id=os.environ["DISCORD_CHANNEL_ID"],
+            cf_account_id=os.environ["CF_ACCOUNT_ID"],
+            cf_kv_namespace_id=os.environ["CF_KV_NAMESPACE_ID"],
+            cf_api_token=os.environ["CF_API_TOKEN"],
+            koreaexim_api_key=os.environ["KOREAEXIM_API_KEY"],
+        )
+
+
+@dataclass(frozen=True)
+class Config(RateConfig):
     # 시트 구성 — KV의 config:* 키에서 읽음 (Workers와 SSoT)
     standard_seats: int = 5
     premium_seats: int = 0
     standard_price_usd: int = 25
     premium_price_usd: int = 125
 
-    # 운영 파라미터 — KV의 config:* 키에서 읽음 (Update Config workflow로 변경)
+    # 운영 파라미터 — KV의 config:* 키에서 읽음 (서비스별 좌석 및 요금 workflow로 변경)
     vat_rate: float = 0.10       # 한국 부가세 10%
     safety_margin: float = 0.05  # 5% 안전 마진
     billing_day: int = 15        # 매월 결제일
@@ -123,7 +137,7 @@ class Config:
 
         # 운영 파라미터: KV 우선, 없으면 코드 기본값.
         # GitHub Variables(VAT_RATE 등)는 더 이상 사용하지 않음 — KV와 이중 소스로
-        # 값이 어긋나는 것을 방지하기 위해 Update Config workflow로만 변경합니다.
+        # 값이 어긋나는 것을 방지하기 위해 서비스별 좌석 및 요금 workflow로만 변경합니다.
         # KV 키: config:vat_rate, config:safety_margin, config:billing_day
         vat_rate = fetch_config_float(
             cf_account_id, cf_kv_namespace_id, cf_api_token,

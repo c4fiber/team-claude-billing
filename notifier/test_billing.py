@@ -105,3 +105,16 @@ class ReconciliationTests(unittest.TestCase):
             result=fetch_current_deposits("","","","claude:2027-01-30")
             self.assertEqual(result.paid_users,["alpha"])
             self.assertEqual(result.unpaid_users,[])
+
+
+class SharedRateGraph(unittest.TestCase):
+    @patch.dict(os.environ, ENV, clear=True)
+    def test_graph_without_service(self):
+        with (patch("sys.argv", ["main","--mode","rate-graph"]),
+              patch("src.main.Config.from_env",side_effect=AssertionError("billing settings accessed")),
+              patch("src.main.fetch_usd_krw_rate",return_value=1400),
+              patch("src.main._send_rate_graphs",return_value=True) as send):
+            self.assertEqual(main.main(),0)
+            send.assert_called_once()
+            self.assertEqual(send.call_args.args[0].channel_id,ENV["DISCORD_CHANNEL_ID"])
+            self.assertTrue(send.call_args.kwargs["cache_kv"])

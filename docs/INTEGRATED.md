@@ -1,22 +1,14 @@
-# ntdcoworks 두 구독 운영 전환
+# 운영 시스템 구성과 배포
 
-기준 커밋 213d9d1. 원격 Actions 목록 확인 시 Schedule (Auto)는 disabled_inactivity였고 확인된 마지막 예약 실행은 2026-12-24 UTC다. 실행 성공이 공지 발송을 보장하지 않는다. 12월 27일 Claude 재공지는 Discord에서 따로 확인한다.
+[Action별 역할](../README.md) · [월별 실무](OPERATIONS.md) · [플로우차트](FLOW.md)
 
-|Actions|기존 역할|변경 후|
-|---|---|---|
-|Schedule (Auto)|매일 UTC 00시 예약, 한국 09시 기준, 1일 환율 보고 및 결제 7일·3일 전 알림|기본 Claude. CHATGPT_ENABLED 변수가 true면 ChatGPT도 독립 실행. 결제 공지와 1일이 겹치면 공지 우선|
-|Manual Override|강제 결제 공지, 월간 보고, 발송 없는 계산|claude 또는 chatgpt 선택. both와 dry-run 조합은 두 구독의 회비 파일 생성|
-|Rate Graph|한 달·세 달 환율 그래프를 발송하고 공용 환율 캐시 갱신|발송 서비스 선택. USD/KRW 그래프는 공유|
-|Update Config|Claude의 7가지 KV 설정 부분 수정|서비스 선택. ChatGPT는 config:chatgpt 한 키에 저장하고 Premium 입력 거부|
-|_Temp Domain Check|기존 사용자 도메인의 수동 상태 점검|변경 없음. 회비 업무에 필요 없음|
+## 운영 기준
 
-## 전환 순서
-
-1. 기존 Claude 회차를 마감하고 config:*, deposits:YYYY-MM, fx:locked_rate 및 Worker 버전을 백업한다. 구형 버튼은 새 Worker에서 쓰기를 거부한다. 새 키는 settlement:YYYY-MM, notice:YYYY-MM:{service}:{messageId}, fx:locked_rate:{service}다. 이월 파일은 data/surplus.json과 data/surplus-chatgpt.json으로 분리한다.
-2. 별도 테스트 환경에서 Update Config의 chatgpt를 선택한다. 처음에는 일반 3석, 단가 25, 결제일 27, VAT 0.10, 여유 0.03을 모두 넣고 Premium은 비운다. Claude는 일반 2석 × 25, Premium 1석 × 125, 30일, VAT 0.10, 여유 0.02다. 변경 전 실제 청구서와 비교한다.
-3. Manual Override에서 both와 dry-run을 선택한다. 같은 결제월 기준 23~27일이 두 요금 비교에 적합하다. 월이 다르면 생성하지 않는다. monthly-fees 아티팩트를 풀어 monthly-fees.json을 사용한다. 계산 시점의 설정과 이월액을 다시 읽으므로 공지와 비교한다. 고정 전 환율은 잠정치다. KV 조회 실패 시 Claude 기본값이 사용될 수 있으므로 경고 로그가 있으면 사용을 보류한다.
-4. 테스트 채널에서 Worker, 명령어 재등록, 두 서비스 공지와 자동 갱신, /status cycle:claude:2027-01-30을 확인한다. 두 서비스 모두 기존 Claude 채널의 DISCORD_CHANNEL_ID를 사용한다. 공지 제목과 회차 키, 메시지 ID로 구독을 구별한다.
-5. 실제 전환 시 새 Worker·명령·워크플로 버전을 맞추고 Schedule (Auto)를 다시 활성화한다. ChatGPT 설정과 공용 채널 봇 권한 확인 후에만 CHATGPT_ENABLED=true로 변경한다. 예약을 켜도 누락된 과거 공지가 자동으로 복구되지는 않는다. 장애 시 예약부터 중지하고 세 구성요소의 이전 버전과 백업을 확인한다.
+- [콘솔](https://team-claude-billing.ntdcoworks.com/admin)과 Discord Interactions는 같은 Worker에서 처리한다. 브라우저는 캡처를 읽고 Worker는 월별 대조 결과를 저장해 기존 공지를 편집한다.
+- 예약 작업은 활성 상태이며 CHATGPT_ENABLED=true다. 공용 DISCORD_CHANNEL_ID를 두 서비스가 사용한다. 인수 시 Actions에서 활성 상태와 최근 실행을 다시 확인한다.
+- 설정 변경은 Claude Team 전용과 ChatGPT Business 전용 Actions에서 수행한다. Claude는 config:standard_seats, config:premium_seats, 각 가격과 결제일 등 개별 키를 사용하고 ChatGPT는 config:chatgpt JSON을 사용한다. 수동 Rate Graph는 공용이며 구독 설정을 조회하지 않는다.
+- 공용 캐시는 fx:latest_rate와 fx:rate_graph다. 회차별 계산 환율은 fx:locked_rate:claude와 fx:locked_rate:chatgpt에서 결제일을 확인한 후 재사용한다. 갱신된 그래프만 보고 공지액을 다시 계산하지 않는다.
+- Schedule은 Python의 auto 모드를 서비스별로 실행한다. 수동 워크플로와 계층화하지 않았다. D−7 그래프 생성 실패가 있어도 결제 공지는 발송될 수 있다. Actions 성공 여부와 Discord 실제 게시물을 함께 확인한다.
 
 ## 오프라인 사본으로 검산
 
@@ -55,7 +47,7 @@ node --import tsx --test billing.test.ts
 npx wrangler deploy --dry-run
 ```
 
-운영 전환 시에만 workers 폴더에서 아래 명령을 사용한다. 첫 명령의 프롬프트에는 임의로 생성한 긴 영숫자 비밀번호를 직접 입력한다. 코드나 채팅에 기록하지 않는다. npm run deploy가 콘솔을 빌드한다. Actions는 별도로 기본 브랜치에 반영해야 한다.
+아래는 신규 환경을 수동 구축할 때만 사용하는 명령이다. 운영에서는 맨 아래의 GitHub Actions 배포를 우선 사용한다. 첫 명령의 프롬프트에는 임의로 생성한 긴 영숫자 비밀번호를 직접 입력한다. 코드나 채팅에 기록하지 않는다. npm run deploy가 콘솔을 빌드한다. Actions는 별도로 기본 브랜치에 반영해야 한다.
 
 ```sh
 npx wrangler secret put CONSOLE_PASSWORD

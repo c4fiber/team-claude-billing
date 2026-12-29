@@ -22,7 +22,7 @@ import base64
 import json
 
 from .calculator import calculate_billing
-from .config import Config
+from .config import Config, RateConfig
 from .discord_client import post_billing_alert, post_monthly_report, post_rate_graph
 from .fx_client import fetch_usd_krw_rate, fetch_usd_krw_history, fetch_usd_krw_history_30d
 from .kv_reader import fetch_current_deposits, fetch_locked_billing_rate
@@ -54,11 +54,13 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    today = datetime.now(KST).date()
+    if args.mode == "rate-graph":
+        return run_rate_graph(RateConfig.from_env(), today)
     cfg = Config.from_env()
     if args.mode != "dry-run" and (not cfg.channel_id.strip() or not cfg.bot_token.strip()):
         logger.error("%s 공지 채널 또는 봇 미설정. 발송을 중단합니다.", cfg.label)
         return 1
-    today = datetime.now(KST).date()
 
     if args.mode == "auto":
         return run_auto(cfg, today)
@@ -67,8 +69,6 @@ def main() -> int:
         return run_billing_alert(cfg, today, days)
     if args.mode == "monthly-report":
         return run_monthly_report(cfg, today)
-    if args.mode == "rate-graph":
-        return run_rate_graph(cfg, today)
     if args.mode == "dry-run":
         return run_dry_run(cfg, today)
     return 1
@@ -188,7 +188,7 @@ def run_monthly_report(cfg: Config, today: date) -> int:
     return 0
 
 
-def run_rate_graph(cfg: Config, today: date) -> int:
+def run_rate_graph(cfg: RateConfig, today: date) -> int:
     """최근 1개월·3개월 환율 그래프 2장을 생성해 Discord에 발송 (수동 실행 전용)."""
     fx_rate = fetch_usd_krw_rate(cfg.koreaexim_api_key)
     if not _send_rate_graphs(cfg, today, fx_rate, cache_kv=True):
@@ -197,7 +197,7 @@ def run_rate_graph(cfg: Config, today: date) -> int:
     return 0
 
 
-def _send_rate_graphs(cfg: Config, today: date, fx_rate: float, *, cache_kv: bool) -> bool:
+def _send_rate_graphs(cfg: RateConfig, today: date, fx_rate: float, *, cache_kv: bool) -> bool:
     """최근 1개월·3개월 환율 그래프 2장을 생성해 Discord에 발송.
 
     cache_kv=True면 /rate 커맨드가 즉시 반환할 수 있도록 KV에도 캐시 저장.
@@ -266,7 +266,7 @@ def _get_or_lock_billing_rate(cfg: Config, billing_date: date, spot_rate: float)
     return spot_rate
 
 
-def _cache_rate_graph_to_kv(cfg: Config, image_bytes: bytes) -> None:
+def _cache_rate_graph_to_kv(cfg: RateConfig, image_bytes: bytes) -> None:
     """PNG를 base64로 인코딩해 KV에 저장. Workers /rate 커맨드가 이 값을 읽어 반환."""
     encoded = base64.b64encode(image_bytes).decode("ascii")
     try:
@@ -280,7 +280,7 @@ def _cache_rate_graph_to_kv(cfg: Config, image_bytes: bytes) -> None:
 
 
 def _save_rate_snapshot_to_kv(
-    cfg: Config,
+    cfg: RateConfig,
     fx_rate: float,
     history: list[tuple[str, float]],
     today: date,

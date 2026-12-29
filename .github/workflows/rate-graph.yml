@@ -2,7 +2,7 @@ name: Rate Graph
 
 # 수동 실행 전용 — 환율 그래프 생성 및 KV 캐시 저장.
 # 자동 발송은 schedule.yml(auto 모드)이 담당하며, 그래프는 D-7 결제 알림에만
-# 포함됩니다(월 1회). /rate 커맨드용 KV 캐시를 그 전에 미리 갱신하고 싶을 때
+# 포함됩니다(서비스별 D-7). /rate 커맨드용 KV 캐시를 그 전에 미리 갱신하고 싶을 때
 # 이 워크플로우를 수동 실행하세요.
 #
 # 이 워크플로우가 하는 일:
@@ -14,13 +14,6 @@ name: Rate Graph
 
 on:
   workflow_dispatch:
-    inputs:
-      service:
-        description: 구독 서비스
-        type: choice
-        required: true
-        default: claude
-        options: [claude, chatgpt]
 
 jobs:
   rate-graph:
@@ -44,7 +37,6 @@ jobs:
       - name: Generate and cache rate graph
         working-directory: notifier
         env:
-          BILLING_SERVICE: ${{ inputs.service }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}

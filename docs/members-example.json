@@ -1,0 +1,7 @@
+[
+  {"bank":"가상가","claude":"example-c1","tier":"standard","chatgpt":"example-g1"},
+  {"bank":"가상나","claude":"example-c2","tier":"standard","chatgpt":""},
+  {"bank":"가상다","claude":"example-c3","tier":"premium","chatgpt":""},
+  {"bank":"가상라","claude":"","tier":"-","chatgpt":"example-g2"},
+  {"bank":"가상마","claude":"","tier":"-","chatgpt":"example-g3"}
+]

@@ -1,338 +1,96 @@
-# 운영 가이드
+# 관리자 인수인계 · 월별 실무
 
-시스템 운영 중 자주 사용하는 명령어 모음.
+[Action 선택표](../README.md) · [운영 콘솔](https://team-claude-billing.ntdcoworks.com/admin) · [흐름도](FLOW.md) · [예외 처리](#exceptions) · [마감](#close)
 
-셋업은 [SETUP.md](./SETUP.md)를 참고하세요.
+두 구독은 기존 Claude Discord 채널과 카카오뱅크 모임통장을 공유한다. 중복 참여자는 명부에서 한 행을 사용한다. **캡처 인식 및 자동 반영**은 조건이 맞으면 즉시 그 달의 KV 결과를 교체하고 실제 공지를 수정한다. 연습할 때는 [오프라인 사본](INTEGRATED.md)만 사용한다.
 
----
+<a id="members"></a>
+## 1. 최초 인수와 멤버 등록
 
-## ⚠️ 모든 KV 명령어에 `--remote` 필수
+- 전임자로부터 관리자 ID `admin`의 비밀번호, 최신 `private-members.json`, 마지막 마감표와 미해결 건을 비공개로 인수한다. 콘솔 로그인, GitHub Actions 실행, 공용 Discord 열람, 두 구독 청구서와 통장 거래 확인이 가능한지 점검한다. 실명·명부·캡처·영수증·비밀값은 공개 저장소와 Actions 로그에 올리지 않는다.
+- 기존 멤버는 모임통장에 등록돼 있다. 신규 멤버는 해당 구독 워크스페이스 초대와 유료 좌석 배정, 모임통장 가입, 공지 채널 열람을 각각 확인한다. 설정의 좌석 수를 바꿔도 공급자 계정이 자동 생성되지는 않는다.
+- 콘솔 **① 이름 연결**에서 기존 JSON을 먼저 불러온다. 명부를 불러오면 월과 입력액이 초기화된다. 없으면 첫 행부터 입력하고 **＋ 멤버**로 추가한다.
 
-wrangler v3부터 `wrangler kv` 명령어의 기본값은 **로컬 시뮬레이터**입니다.
-production Cloudflare KV에 영향을 주려면 **반드시 `--remote` 플래그**가 필요합니다.
+| 참여 유형 | 카카오뱅크 이름 | Claude 좌석과 이름 | ChatGPT 이름 |
+|---|---|---|---|
+| Claude만 | 앱의 표시 그대로 | 일반 또는 프리미엄과 공개 가능한 별칭 | 빈칸 |
+| ChatGPT만 | 앱의 표시 그대로 | Claude 없음, 이름 빈칸 | 공개 가능한 별칭 |
+| 둘 다 | 한 행에 한 번 | 해당 좌석과 Claude 별칭 | ChatGPT 별칭 |
+| 통장에만 있는 멤버 | 앱의 표시 그대로 | Claude 없음, 이름 빈칸 | 빈칸. 입금이 있으면 용도 확인 |
 
-또한 값 조회 시 **`--text` 플래그**가 없으면 출력이 보이지 않습니다.
+**구독 미정**을 남기지 않는다. 동명이인을 금액만 보고 연결하지 않는다. 앱에서 멤버와 거래를 식별할 수 없으면 일단 보류한다. [가상 명부](members-example.json)는 5명이 6석을 쓰는 구조 예시다.
 
-```bash
-# 잘못된 예 (로컬 시뮬레이터만 변경됨, 출력도 안 보임)
-npx wrangler kv key get --namespace-id="$KV_ID" "config:standard_seats"
+**명부만 저장**으로 JSON을 내려받아 안전하게 보관한다. 다음 달에 이 파일을 다시 사용한다. 가입·탈퇴·좌석 변경 때는 공급자 명부와의 일치 여부를 먼저 확인하고 해당 월별 명부를 구분해 보관한다. 과거 회차를 재대조할 때도 당시 명부가 필요하다.
 
-# 올바른 예 (production KV + 텍스트 출력)
-npx wrangler kv key get --namespace-id="$KV_ID" "config:standard_seats" --remote --text
-```
+## 2. 시트 수와 달러 단가 설정
 
-이 문서의 모든 KV 명령어는 `--remote` (+조회 시 `--text`)를 포함합니다.
+두 전용 폼에서 **Run workflow → main**을 선택한다. 서비스 선택 드롭다운이 없다. 아래는 인수 시점 운영값이다. 이후에는 해당 폼에서 빈칸으로 **preview**를 실행해 Summary의 현재값을 확인한다.
 
----
+| [Claude Team 설정](https://github.com/c4fiber/team-claude-billing/actions/workflows/update-config.yml) | 수량 입력 | 1석 월 세전 단가 입력 |
+|---|---|---|
+| Standard | `standard_seats` = 2 | `standard_price_usd` = 25 |
+| Premium | `premium_seats` = 1 | `premium_price_usd` = 125 |
 
-## 도메인 설정 (KV의 `config:*`)
+Claude는 결제일 30, VAT 0.10, 환율 여유 0.02다. 월 세전 175달러, VAT 포함 192.50달러다.
 
-도메인 설정은 Cloudflare Workers KV에 저장됩니다 (Workers와 Notifier가 공유하는 SSoT).
+| [ChatGPT Business 설정](https://github.com/c4fiber/team-claude-billing/actions/workflows/update-chatgpt.yml) | 수량 입력 | 1석 월 세전 단가 입력 |
+|---|---|---|
+| Business | `business_seats` = 3 | `business_price_usd` = 25 |
 
-키 prefix: `config:`
+ChatGPT는 결제일 27, VAT 0.10, 환율 여유 0.03이다. 월 세전 75달러, VAT 포함 82.50달러다.
 
-### 현재 등록된 키 확인
+1. 첫 공지 전에 공급자 청구서와 유형별 유료 좌석 수를 확인한다. 빈 좌석 비용은 누가 부담할지 먼저 정한다.
+2. 해당 폼에 변경할 필드만 입력한다. 빈칸은 유지, 수량 0은 실제 0석이다. Claude 전체와 ChatGPT 각각 1석 이상이어야 한다. 단가는 달러 기호 없이 양의 정수로 넣는다. 소수 단가는 임의 반올림하지 말고 코드 지원을 먼저 확인한다.
+3. **preview**로 현재와 변경안을 비교한다. **apply**를 선택해 같은 값을 다시 입력하면 즉시 적용된다. 예를 들어 ChatGPT가 4석이 되면 ChatGPT 폼의 business_seats만 4로 설정한다. Claude는 바뀌지 않는다.
+4. 반영 후 빈칸 preview로 재조회하고 [Manual Override](https://github.com/c4fiber/team-claude-billing/actions/workflows/manual.yml)에서 해당 구독과 dry-run으로 재계산한다. 실패 시 Claude는 여러 키 중 일부만 바뀔 수 있으므로 재조회 후 잘못된 항목만 원복한다.
 
-```bash
-cd workers
-KV_ID=$(grep '^id =' wrangler.toml | cut -d'"' -f2)
+**단위 주의** Actions에는 세전 USD 단가, 콘솔에는 그달 공지의 **1인당 최종 원화**를 넣는다. 계산은 단가 × 회차 환율 × (1 + VAT) × (1 + 여유율)에서 인당 이월 차감 후 100원 단위 올림이다. Claude는 일반 좌석에 먼저 이월액을 배분하고 일반이 없을 때만 Premium에 배분한다.
 
-# config:* 키 모두 보기 (production)
-npx wrangler kv key list --namespace-id="$KV_ID" --prefix="config:" --remote
-```
+<a id="month"></a>
+## 3. 한 달 운영표
 
-### 4개 핵심 도메인 키
+| 한국 날짜 | 자동 동작 | 관리자 확인 |
+|---|---|---|
+| 1일 | 두 구독 월간 보고 | 명부와 전월 마감 검토. 보고서의 예상액에는 이월금이 반영되지 않는다 |
+| 20일 | ChatGPT D−7 | 그래프와 첫 공지의 단가·인원·결제일 확인 |
+| 23일 | Claude D−7 | 일반·Premium 분담액 확인. 중복 참여자에게 합산액 안내 가능 |
+| 24일 | ChatGPT D−3 | 두 요금이 확정되면 1차 대조. 27일 전 부족액 확인 |
+| 27일 | ChatGPT 결제 예정, Claude D−3 | ChatGPT 실출금과 Claude 재공지 각각 확인. 공용 통장 잔액 재검산 |
+| 30일 | Claude 결제 예정 | 최종 재대조, 실제 청구 확인, 서비스별 마감 |
 
-| 키 | 의미 | 예시 값 |
-|---|------|---------|
-| `config:standard_seats` | Standard 시트 수 | `"3"` |
-| `config:premium_seats` | Premium 시트 수 | `"2"` |
-| `config:standard_price_usd` | Standard 시트 월 USD | `"25"` |
-| `config:premium_price_usd` | Premium 시트 월 USD | `"125"` |
+2월 Claude는 말일 기준이며 평년에는 21·25·28일, 윤년에는 22·26·29일이다. 1일과 알림일이 겹치면 해당 서비스의 결제 공지가 우선이다. 예약 시각과 실제 실행 시각은 다를 수 있다. 결제 자체는 구독사에서 처리한다.
 
-### 시트 구성 변경 (`config:standard_seats` / `config:premium_seats`)
+### 캡처부터 공지 반영까지
 
-가장 자주 발생하는 운영 작업.
+1. 같은 달 전체를 카카오뱅크 **회비 입금현황 → 기간별**에서 연다. 합계부터 마지막 멤버까지 밝은 화면으로 캡처한다. 인접 화면은 완전한 행 한두 개가 겹치게 한다. 중간에 입금이 생기면 전부 다시 찍는다.
+2. 콘솔에 명부를 불러온 뒤 **② 조회 월**을 지정한다. 등록된 공지의 회비가 자동 조회된다. 누락 시 해당 공지의 원화 회비를 입력한다. 두 구독의 다음 결제월이 같을 때만 Manual Override → both → dry-run의 monthly-fees 파일을 풀어 JSON으로 불러올 수 있다. 잠정 환율이면 공지와 대조한다.
+3. **같은 달 전체 캡처를 한 번에 선택**하고 **캡처 인식 및 자동 반영**을 누른다. 월은 직접 지정하므로 다른 달을 혼합하지 않는다. 같은 이름·금액의 중복은 한 번만 집계한다. 명부와 월 합계가 맞으면 개별 차액이 있어도 확인된 건은 자동으로 저장한다.
+4. 불일치가 있으면 아래 표에 따라 보정한다. **수정한 금액 검증 및 잠금** 후 전체 명단 확인을 체크한다. 체크하면 저장과 공지 수정이 실행된다.
+5. **④ KV 및 Discord**에서 해당 월의 KV 저장됨과 서비스별 반영 건수를 확인한다. D−7만 게시된 구독은 보통 1건, 재공지까지 있으면 2건이다. 각 공지와 `/status cycle:chatgpt:2027-01-27`처럼 실제 회차를 지정한 조회 결과를 비교한다. 추가 입금 후에는 최신 전체 화면으로 다시 대조한다.
 
-```bash
-cd workers
-KV_ID=$(grep '^id =' wrangler.toml | cut -d'"' -f2)
+<a id="exceptions"></a>
+## 4. 확인이 필요한 경우
 
-# 예: Standard 3 + Premium 2로 변경
-npx wrangler kv key put --namespace-id="$KV_ID" "config:standard_seats" "3" --remote
-npx wrangler kv key put --namespace-id="$KV_ID" "config:premium_seats" "2" --remote
+| 증상 | 조치 |
+|---|---|
+| 합계 누락·초과, 같은 이름의 금액 충돌 | 조회 기간, 잘린 행, 중복, 추가 입금을 확인한다. 앱의 최신 누적액으로 수정한다. 수정 검증 시 0원도 입력한다 |
+| 이름 미등록·동명이인·기타 회비 | 은행 원거래와 명부를 먼저 확인한다. 기타 금액이 남으면 자동 저장이 차단된다. 앱에서 귀속을 바로잡고 새 캡처로 재검증한다 |
+| 중복 참여자 일부 납부 | 두 회비가 다르고 한쪽에만 정확히 맞으면 그 구독만 확인된다. 두 금액이 같아 구별할 수 없으면 합산 완납 또는 거래 확인까지 보류한다 |
+| 부족·초과·비구독 입금 | 오분류부터 확인하고 해당자에게만 개별 문의한다. 환불·추가 납부·이월 합의를 비공개로 기록한다. 화면 숫자를 청구액에 억지로 맞추지 않는다 |
+| 좌석·회비가 공지와 다름 | 명부와 공지 원본, 서비스별 preview 결과를 비교한다. D−7 이후 설정 변경은 D−3 금액에 영향을 준다. 원인 해소 전 재발송과 추가 징수를 보류한다 |
+| KV 쓰기 실패 | 월과 화면 입력을 유지하고 오류 원인 해소 후 **저장 다시 시도**. 같은 달에 관리자가 동시에 작업하지 않는다 |
+| KV 저장됨, Discord 일부 실패 | 잠시 후 **저장본으로 공지 재동기화**. 메시지 편집 권한·삭제 여부를 확인한다. 새 공지를 보내지 않는다 |
+| 등록된 공지 없음 | 해당 월과 Discord 게시 여부 확인. 게시물이 있으면 [기존 메시지 연결](INTEGRATED.md)을 사용한다. 실제 누락이면 Schedule 로그 확인 후 Manual Override에서 서비스와 billing-alert, force_days 7 또는 3을 지정한다. 실제 새 메시지가 발송된다 |
+| 그래프만 누락 | 공용 그래프가 필요하면 Rate Graph 한 번 실행. 기존 결제 환율을 변경하지 않는다 |
+| 결제 실패·미승인 | 잔액과 재시도 일정을 확인하고 승인 전 마감을 보류한다. 중복 결제를 피한다 |
 
-# 검증
-npx wrangler kv key get --namespace-id="$KV_ID" "config:standard_seats" --remote --text
-npx wrangler kv key get --namespace-id="$KV_ID" "config:premium_seats" --remote --text
-```
+<a id="close"></a>
+## 5. 결제 후 마감과 다음 달 이월
 
-**변경 즉시 반영**:
-- Workers: 다음 버튼 클릭부터 새 값 사용 (총 인원 표시)
-- Notifier: 다음 cron 실행부터 새 값 사용 (계산 + 메시지)
+[빈 마감표](closing-template.csv)를 비공개 위치에 복사한다. 두 서비스의 구독사 영수증, 실제 원화 출금과 환불을 각각 기록한다. 합산 송금은 서비스별로 분할하고 원거래와 배정 합계를 맞춘다. 콘솔에는 개인별 입금 원액이 보존되지 않으므로 실거래를 기준으로 한다.
 
-**Workers 재배포 불필요**, **GitHub Actions yml 변경 불필요**.
-
-### 시트별 가격 변경 (Anthropic 가격 정책 변동 시)
-
-Anthropic이 가격을 인상/조정하면:
-
-```bash
-# 예: Standard $25 → $28
-npx wrangler kv key put --namespace-id="$KV_ID" "config:standard_price_usd" "28" --remote
-
-# 예: Premium $125 → $130
-npx wrangler kv key put --namespace-id="$KV_ID" "config:premium_price_usd" "130" --remote
-```
-
-### 시트 변경 시점의 주의사항
-
-⚠️ Anthropic은 **시트 변경 시 prorated 청구**를 합니다:
-- 결제 사이클 중간에 변경 → 잔여 일수만큼 일할 계산
-- 우리 시스템은 그 달 전체 가격으로 계산하므로 **첫 달은 차이가 발생**
-
-대응:
-1. 시트 변경 후 첫 결제일에 카드 명세서 확인
-2. 실 청구액을 `data/surplus.json`에 기록
-3. 다음 달 자동으로 잉여금/부족분 보정
-
----
-
-## GitHub Actions 워크플로우
-
-3개 파일로 역할이 분리되어 있습니다.
-
-| 워크플로우 | 파일 | 트리거 | 역할 |
-|-----------|------|--------|------|
-| **Schedule (Auto)** | `schedule.yml` | 매일 09:00 KST (cron) | 날짜 기반 자동 실행 |
-| **Rate Graph** | `rate-graph.yml` | 매일 09:15 KST (cron) + 수동 | 그래프 생성 + KV 캐시 |
-| **Manual Override** | `manual.yml` | 수동 전용 | 관리자 강제 실행 |
-
-**Schedule (Auto) 동작 기준:**
-
-| 날짜 | 동작 |
-|------|------|
-| 매월 1일 | 월간 환율 리포트 |
-| D-7 (결제 7일 전) | 결제 알림 |
-| D-3 (결제 3일 전) | 결제 알림 |
-| D-0 (결제 당일) | 환율 그래프 발송 |
-| 그 외 | 아무 동작 없음 |
-
----
-
-## 환율 그래프 발송
-
-### 수동으로 30일 그래프 발송
-
-GitHub Actions → **Rate Graph** → **Run workflow**
-
-실행하면:
-1. 한국수출입은행 API에서 최근 30 영업일치 USD/KRW 환율 조회
-2. PNG 차트 생성 (Discord dark 테마, High/Low/Now 마커)
-3. Discord 채널에 이미지 + 통계 embed 발송
-4. KV 갱신:
-   - `fx:rate_graph` — PNG base64 (**Workers `/rate` 커맨드가 이 이미지를 즉시 반환**)
-   - `fx:latest_rate` — 텍스트 스냅샷 JSON
-
-### `fx:rate_graph` / `fx:latest_rate` KV 키
-
-Rate Graph 워크플로우가 자동 관리. Workers의 `/rate` 커맨드가 읽습니다.
-
-```bash
-cd workers
-KV_ID=$(grep '^id =' wrangler.toml | cut -d'"' -f2)
-
-# PNG 캐시 크기 확인 (base64 인코딩)
-npx wrangler kv key get --namespace-id="$KV_ID" "fx:rate_graph" --remote --text | wc -c
-
-# 텍스트 스냅샷 확인
-npx wrangler kv key get --namespace-id="$KV_ID" "fx:latest_rate" --remote --text | jq .
-```
-
-출력 형식 (`fx:latest_rate`):
-```json
-{
-  "rate": 1382.50,
-  "avg_30d": 1371.20,
-  "high_30d": 1395.00,
-  "low_30d": 1340.00,
-  "updated_at": "2026-06-11",
-  "data_points": 30
-}
-```
-
-> 수동 편집 불필요. **Rate Graph** 워크플로우 실행 시 자동 갱신됩니다.
-
----
-
-## 입금 데이터 운영
-
-### 특정 월 입금 현황 조회
-
-```bash
-KV_ID=$(grep '^id =' wrangler.toml | cut -d'"' -f2)
-
-# 이번 달
-MONTH=$(date +%Y-%m)
-npx wrangler kv key get --namespace-id="$KV_ID" "deposits:$MONTH" --remote --text
-
-# 특정 월
-npx wrangler kv key get --namespace-id="$KV_ID" "deposits:2026-04" --remote --text
-```
-
-`jq`로 보기 좋게:
-
-```bash
-npx wrangler kv key get --namespace-id="$KV_ID" "deposits:$MONTH" --remote --text | jq .
-```
-
-### 잘못된 입금 체크 수정 (관리자)
-
-친구가 실수로 누른 후 취소 버튼을 못 찾는 경우, 또는 결제 실패 후 정리 시:
-
-```bash
-# 1. 현재 데이터 백업 (production KV에서)
-KV_ID=$(grep '^id =' wrangler.toml | cut -d'"' -f2)
-MONTH=$(date +%Y-%m)
-npx wrangler kv key get --namespace-id="$KV_ID" "deposits:$MONTH" --remote --text > /tmp/deposits_backup.json
-
-# 2. 수동 편집 후 다시 저장
-jq '.["USER_ID"].paid = false' /tmp/deposits_backup.json > /tmp/deposits_fixed.json
-
-# 3. KV에 다시 등록 (production)
-npx wrangler kv key put --namespace-id="$KV_ID" "deposits:$MONTH" --path=/tmp/deposits_fixed.json --remote
-```
-
-⚠️ 매뉴얼 편집은 신중하게. 백업 후 진행.
-
-### 특정 월 데이터 완전 삭제 (재시작)
-
-```bash
-KV_ID=$(grep '^id =' wrangler.toml | cut -d'"' -f2)
-npx wrangler kv key delete --namespace-id="$KV_ID" "deposits:2026-04" --remote
-```
-
----
-
-## 잉여금 정정 (실 결제 후)
-
-매월 실제 카드 청구액을 확인하면 `data/surplus.json`에 기록.
-
-```bash
-cd ~/workbench/team-claude-billing
-nano data/surplus.json
-```
-
-형식:
-```json
-{
-  "2026-04": {
-    "per_person": 39900,
-    "needed": 199238,
-    "fx": 1380.5,
-    "collected_krw": 199500,
-    "actual_charge_krw": 192340
-  }
-}
-```
-
-`actual_charge_krw`를 채우면 다음 달 자동 차감됩니다.
-
-```bash
-git add data/surplus.json
-git commit -m "chore: 2026-04 실 청구액 기록"
-git push
-```
-
----
-
-## 트러블슈팅
-
-### 알림에 잘못된 시트 구성이 표시됨
-
-```bash
-# 1. KV 값 확인 (--remote --text 필수!)
-KV_ID=$(grep '^id =' wrangler.toml | cut -d'"' -f2)
-npx wrangler kv key get --namespace-id="$KV_ID" "config:standard_seats" --remote --text
-npx wrangler kv key get --namespace-id="$KV_ID" "config:premium_seats" --remote --text
-
-# 2. GH Actions Variables에 옛 환경변수 흔적 확인 (있으면 안 됨, 삭제)
-# Settings → Secrets and variables → Actions → Variables 탭
-# - MEMBERS_COUNT (KV의 config:*_seats로 이동됨)
-# - USD_PER_SEAT (KV의 config:*_price_usd로 이동됨)
-
-# 3. Notifier dry-run으로 검증
-# GH Actions → Manual Override → Run workflow → mode: dry-run
-```
-
-### Workers의 메시지 갱신이 안 됨 또는 X / N 카운트가 이상함
-
-```bash
-# Workers 로그 확인
-cd workers
-npx wrangler tail
-```
-
-흔한 원인:
-- KV에 `config:standard_seats` 또는 `config:premium_seats`가 production이 아닌 로컬에만 등록됨 (`--remote` 누락)
-- 키 이름 오타 (예: `config:standard_seats`가 아니라 `config:standard_seat`)
-
-### `/rate` 커맨드가 "아직 환율 데이터가 없습니다" 표시
-
-KV에 `fx:latest_rate` 키가 없는 상태입니다. 처음 셋업 후 또는 KV를 초기화한 경우 발생.
-
-**해결**: GitHub Actions → **Rate Graph** → **Run workflow** 실행.
-
-### 환율 그래프 발송 실패 (rate-graph 모드)
-
-```bash
-# 1. Actions 로그에서 오류 확인
-# 2. 한국수출입은행 API 응답 확인 — 평일 11시 이전이면 데이터 없을 수 있음
-# 3. KOREAEXIM_API_KEY 유효성 확인
-```
-
-> 주말/공휴일에 실행하면 최근 영업일 데이터로 자동 폴백합니다.
-
-### 한국수출입은행 API 인증 실패
-
-```bash
-# Notifier 로그에서 "환율 API 에러 응답: result=3" 확인
-# 새 키 발급: https://www.koreaexim.go.kr/ir/HPHKIR020M01?apino=2&viewtype=C
-# GitHub Secret 갱신: Settings → Secrets → KOREAEXIM_API_KEY → Update
-```
-
----
-
-## 정기 점검 체크리스트
-
-### 매월 결제 후
-- [ ] 실 청구액을 `data/surplus.json`에 기록
-- [ ] 잉여금이 합리적인지 (보통 +몇백원~+몇천원)
-- [ ] 시트 변경한 달이라면 prorated 청구액 확인
-
-### 분기별
-- [ ] 환율 API 키 만료일 확인 (1년)
-- [ ] Cloudflare API 토큰 만료일 확인 (TTL 설정 시)
-- [ ] GitHub Actions cron 정상 동작
-
-### 연 1회
-- [ ] Discord Bot Token 회전
-- [ ] 사용량 검토 (Workers/GH Actions 무료 한도)
-- [ ] Anthropic 가격 정책 확인 (`config:*_price_usd` 갱신 필요 여부)
-
----
-
-## 주요 파일 위치 빠른 참조
-
-| 항목 | 위치 |
-|------|------|
-| 시트 구성/가격 (도메인 핵심) | KV의 `config:*` (production, `--remote`로 접근) |
-| 입금 상태 | KV의 `deposits:YYYY-MM` (production, `--remote`로 접근) |
-| 환율 그래프 PNG (`/rate` 이미지) | KV의 `fx:rate_graph` (Rate Graph 워크플로우가 자동 갱신) |
-| 환율 텍스트 스냅샷 (`/rate` fallback) | KV의 `fx:latest_rate` (Rate Graph 워크플로우가 자동 갱신) |
-| 잉여금 이력 | git의 `data/surplus.json` |
-| 운영 파라미터 (VAT, 마진 등) | GitHub Variables |
-| 비밀값 | GitHub Secrets + Cloudflare Secrets |
-| 워크플로우 | `.github/workflows/` — `schedule.yml` / `rate-graph.yml` / `manual.yml` |
-| Workers 코드 | `workers/src/` |
-| Notifier 코드 | `notifier/src/` |
+1. 서비스별 **기말 잔액 = 기초 잔액 + 해당 월 실입금 배정액 − 반환액 − 실제 원화 출금액**을 계산한다. 예를 들어 1,000 + 119,100 − 0 − 117,000이면 3,100원이다.
+2. 두 기말 잔액과 미배정액, 기타 용도의 잔액 합계가 공용 통장 잔액과 맞아야 한다. 마이너스나 미확인 출금은 따로 해결한다. 잔액 전체를 한쪽 구독에 몰아주지 않는다.
+3. **이월은 자동 마감되지 않는다.** 현재 계산기는 Claude의 `data/surplus.json`과 ChatGPT의 `data/surplus-chatgpt.json`을 따로 읽는다. 후자가 없으면 0원이다. 각 파일에서 가장 최근 YYYY-MM의 `collected_krw − actual_charge_krw` 양수분만 반영한다. 기초 잔액·환불·적자를 스스로 계산하지 않는다.
+4. 공개 저장소에 올려도 되는 비식별 합계만 사용한다. 예를 들어 기초 잔액과 반환이 없고 실제 모금액 119,100원, 출금액 117,000원인 경우 기존 JSON 객체에 `"2027-01": {"collected_krw":119100,"actual_charge_krw":117000}`을 추가한다. 이월은 2,100원이다. 기존 이력은 보존하고 해당 서비스 파일만 main에 반영한다. 이월이 없을 때도 최신 월을 기록해 이전 차액이 재사용되지 않도록 한다.
+5. 기초 잔액이나 환불 때문에 계산기와 실제 기말 잔액이 다르면 임의로 실입금액을 고치지 않는다. 관리자끼리 차액 처리 방식을 확정하고 다음 D−7 전에 dry-run의 이월액과 명부별 회비를 재검산한다. 비공개 마감표, 영수증, 명부 사본과 미해결 건을 다음 담당자에게 인계한다.
