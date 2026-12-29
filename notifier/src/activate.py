@@ -16,15 +16,24 @@ def sync_status(client, app, guild, apply):
             "options":[{"type":3,"name":"cycle","required":True,
                         "description":"공지 하단 회차 예시 chatgpt:2027-01-27"}]}
     base = f"{DISCORD_API}/applications/{app}"
+    def verify(path):
+        current = client.get(path).raise_for_status().json()
+        assert any(c["name"] == "status" and any(
+            opt["name"] == "cycle" and opt.get("required") for opt in c.get("options", [])
+        ) for c in current), "Missing /status cycle"
+        print("Discord /status cycle registration verified")
+
     for path in (f"{base}/guilds/{guild}/commands",f"{base}/commands"):
         cmds = client.get(path).raise_for_status().json()
         match = next((c for c in cmds if c["name"]=="status" and c["type"]==1), None)
         if match:
             if apply:
                 client.patch(path+"/"+match["id"],json=spec).raise_for_status()
+                verify(path)
             return
     if apply:
         client.post(f"{base}/guilds/{guild}/commands",json=spec).raise_for_status()
+        verify(f"{base}/guilds/{guild}/commands")
 
 
 def main():
@@ -36,6 +45,10 @@ def main():
     with httpx.Client(headers={"Authorization":"Bot "+cfg.bot_token},timeout=15) as client:
         bot=client.get(DISCORD_API+"/users/@me").raise_for_status().json()["id"]
         guild=client.get(channel).raise_for_status().json()["guild_id"]
+        app=client.get(DISCORD_API+"/oauth2/applications/@me").raise_for_status().json()
+        endpoint=(app.get("interactions_endpoint_url") or "").rstrip("/")
+        from urllib.parse import urlparse
+        print("Discord interactions endpoint:",urlparse(endpoint).hostname or "unset")
         sync_status(client,bot,guild,apply)
         print("Shared channel and status command checked")
         messages=client.get(channel+"/messages",params={"limit":100}).raise_for_status().json()

@@ -1,6 +1,11 @@
 name: Deploy billing console
 on:
   workflow_dispatch:
+    inputs:
+      verify_only:
+        type: boolean
+        default: false
+        description: Skip Worker upload and resume validation and Discord registration
 permissions:
   contents: read
 concurrency:
@@ -39,6 +44,7 @@ jobs:
           KOREAEXIM_API_KEY: ${{ secrets.KOREAEXIM_API_KEY }}
         run: uv run --frozen --python 3.11 python -m src.activate
       - name: Deploy existing Worker with protected console
+        if: inputs.verify_only != true
         working-directory: workers
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
@@ -68,23 +74,19 @@ jobs:
         env:
           CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
         run: |
-          python3 - <<'PY'
-          import base64,os,urllib.request,urllib.error,time
-          url="https://team-claude-billing.ntdcoworks.com/admin"
-          auth="Basic "+base64.b64encode(("admin:"+os.environ["CONSOLE_PASSWORD"]).encode()).decode()
-          for _ in range(10):
-              try:
-                  urllib.request.urlopen(url,timeout=10)
-              except urllib.error.HTTPError as error:
-                  if error.code==401:
-                      with urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":auth}),timeout=20) as r:
-                          assert b"syncStatus" in r.read()
-                      print("Authenticated console OK")
-                      break
-              time.sleep(4)
-          else:
-              raise RuntimeError("Admin endpoint did not become ready")
-          PY
+          set -eu
+          url=https://team-claude-billing.ntdcoworks.com/admin
+          for attempt in {1..12}; do
+            status=$(curl -sS --max-time 12 -o /dev/null -w '%{http_code}' "$url" || true)
+            echo "Unauthenticated console HTTP $status"
+            if [ "$status" = 401 ]; then break; fi
+            sleep 5
+          done
+          test "$status" = 401
+          curl -fsS --max-time 45 --user "admin:$CONSOLE_PASSWORD" "$url" -o "$RUNNER_TEMP/admin.html"
+          grep -q 'id="syncStatus"' "$RUNNER_TEMP/admin.html"
+          curl -fsS --max-time 15 --user "admin:$CONSOLE_PASSWORD" -H 'Origin: https://team-claude-billing.ntdcoworks.com' -H 'Content-Type: application/json' -d "{\"month\":\"$(date -u +%Y-%m)\"}" "$url/fees" | jq -e 'has("fees")'
+          echo 'Authenticated console and KV OK'
 
       - name: Update status command and current cycle legacy notices
         working-directory: notifier
