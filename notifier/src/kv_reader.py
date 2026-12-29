@@ -1,15 +1,4 @@
-"""Cloudflare Workers KV 조회 (입금 현황 + 도메인 설정).
-
-Notifier(GitHub Actions)는 Workers KV에 직접 쓰지 않습니다.
-대신 알림 메시지에 현재 입금 현황과 모임 인원수 같은 설정을 포함하기 위해
-KV를 읽기만 합니다.
-
-Cloudflare API 토큰 발급:
-    https://dash.cloudflare.com/profile/api-tokens
-    → "Edit Cloudflare Workers" 템플릿 사용
-    → 권한: Workers KV Storage:Read
-"""
-
+"""Notifier의 회비 설정, 고정 환율, 콘솔 월별 대조 결과 조회."""
 from __future__ import annotations
 
 import json
@@ -44,24 +33,24 @@ def fetch_current_deposits(
     account_id: str,
     namespace_id: str,
     api_token: str,
+    cycle: str,
+    expected: dict | None = None,
 ) -> DepositSnapshot:
-    """이번 달 입금 현황 조회. 키가 없으면 빈 스냅샷 반환."""
-    month_key = _current_month_key()
-    kv_key = f"deposits:{month_key}"
-
-    raw = _fetch_kv_value(account_id, namespace_id, api_token, kv_key)
-    if raw is None:
-        return DepositSnapshot(month_key=month_key, paid_users=[], unpaid_users=[])
-
-    try:
-        data = _parse_json(raw)
-    except ValueError as e:
-        logger.warning("KV 응답 파싱 실패: %s", e)
-        return DepositSnapshot(month_key=month_key, paid_users=[], unpaid_users=[])
-
-    paid = [d["username"] for d in data.values() if d.get("paid")]
-    unpaid = [d["username"] for d in data.values() if not d.get("paid")]
-    return DepositSnapshot(month_key=month_key, paid_users=paid, unpaid_users=unpaid)
+    """콘솔에서 대조한 결과만 읽는다. 구형 버튼 신고는 사용하지 않는다."""
+    service, due = cycle.split(":")
+    raw = _fetch_kv_value(account_id, namespace_id, api_token, f"settlement:{due[:7]}")
+    settlement = _parse_json(raw) if raw else None
+    entries = settlement["members"][service] if settlement else []
+    if settlement and expected:
+        for tier, (count, fee) in expected.items():
+            if (sum(row["tier"] == tier for row in entries) != count or
+                    (count and settlement["fees"][tier] != fee)):
+                raise ValueError("기존 대조 결과와 좌석 또는 회비가 다릅니다. 공지 전 확인하세요.")
+    return DepositSnapshot(
+        month_key=cycle,
+        paid_users=[row["name"] for row in entries if row["paid"]],
+        unpaid_users=[row["name"] for row in entries if not row["paid"]],
+    )
 
 
 def fetch_locked_billing_rate(
@@ -69,6 +58,7 @@ def fetch_locked_billing_rate(
     namespace_id: str,
     api_token: str,
     billing_date_iso: str,
+    rate_key: str,
 ) -> float | None:
     """이번 결제 주기(billing_date)에 고정된 환율을 조회.
 
@@ -76,7 +66,7 @@ def fetch_locked_billing_rate(
     저장된 billing_date가 이번 결제일과 다르면(=지난 주기 값이면) None 반환
     → 호출 측에서 새로 조회해 고정합니다.
     """
-    raw = _fetch_kv_value(account_id, namespace_id, api_token, "fx:locked_rate")
+    raw = _fetch_kv_value(account_id, namespace_id, api_token, rate_key)
     if raw is None:
         return None
     try:

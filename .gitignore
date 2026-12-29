@@ -24,3 +24,4 @@ node_modules/
 .dev.vars
 .env.local
 secrets.local.json
+/workers/console-dist/

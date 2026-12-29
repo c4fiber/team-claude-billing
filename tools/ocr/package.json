@@ -1,0 +1,8 @@
+{
+  "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/kor": "^1.0.0",
+    "playwright-core": "^1.66.1",
+    "tesseract.js": "^6.0.1"
+  }
+}

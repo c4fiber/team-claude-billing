@@ -1,0 +1,136 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>월별 회비 대조 · ntdcoworks</title>
+<style>
+*{box-sizing:border-box}body{max-width:820px;margin:auto;padding:16px;background:#f0f5f6;color:#193446;font:16px/1.55 system-ui;word-break:keep-all}section,details,header{background:white;border-radius:16px;padding:16px;margin:14px 0}header{background:#163746;color:white}h1,h2,p{margin:0 0 10px}h1{font-size:23px}h2{font-size:18px}small,label{font-size:14px}button,input,select{font:inherit;color:inherit;min-width:0;max-width:100%;border-radius:9px;border:1px solid #bdced5;padding:9px;background:white}button,summary{cursor:pointer;font-weight:600}button{color:#07544e}input,select{width:100%}input[type=checkbox]{width:auto}summary{padding:4px}article{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:10px 0;border-bottom:1px solid #dae5ec;padding-bottom:10px}.entry{grid-template-columns:1fr 118px;align-items:center}.entry small{display:block;color:#456579}#result{position:sticky;bottom:6px;background:#163746;color:white;padding:14px;border-radius:12px;box-shadow:0 4px 14px #12283430;z-index:1}#result.ok{background:#00665a}#result.bad{background:#90451a}#report{white-space:pre-wrap;overflow-wrap:anywhere}#amounts button{padding:5px;font-size:14px}#notice{color:#993f16}label{display:block}b{overflow-wrap:anywhere}
+input:read-only:not([type=file]):not([type=checkbox]){background:#eef3f5}button:disabled{opacity:.5}#progress{margin-top:10px;font-weight:600}</style>
+<header><small>NTDCOWORKS　 /　 공용 모임통장</small><h1>월별 회비 대조</h1>같은 월의 회비 입금현황 캡처를 한 번에 선택하세요. 외부 전송과 자동 저장은 없습니다.</header>
+<section><h2>캡처 자동 인식</h2><p>처음이면 바로 시작하세요. 저장한 명부가 있으면 아래에서 먼저 불러오세요. 상단 총액이 보이는 한 장과 나머지 화면을 함께 선택하세요.</p>
+<input type="file" id="pictures" accept="image/png,image/jpeg,image/webp" multiple>
+<button id="scan">선택한 화면 읽기</button><p role="status" id="progress"></p><small>다시 읽으면 선택한 묶음으로 교체합니다. 겹치는 이름과 금액은 한 번만 반영합니다. 서로 다른 달의 화면을 섞지 마세요.</small></section>
+<div id="fields"><details id="settings" open><summary>① 이름 연결 · 최초 한 번</summary>
+<p>통장 이름과 두 구독에서 쓰는 이름을 연결하세요. 참여하지 않는 서비스는 비워 둡니다. 미정과 비참여를 구별해 주세요.</p>
+<input id="load" type="file" accept=".json">
+<div id="roster"></div>
+<button id="add">＋ 멤버</button> <button id="save">명부만 저장</button>
+<p><small>개인 기기에 JSON으로 내려받아 다음 달에 불러오세요. 금액은 저장되지 않습니다.</small></p></details>
+<section><h2>② 기간과 원화 금액</h2><label>선택 · Actions에서 받은 monthly-fees.json<input id="feesFile" type="file" accept=".json"></label><small id="rateNote">실제 공지와 일치하는 금액을 사용하세요.</small><article>
+<label>조회 월<input id="month" type="month"></label><label>화면 상단 총액<input id="total" inputmode="numeric" placeholder="합계"></label>
+<label>Claude 일반<input id="standard" inputmode="numeric"></label><label>Claude 프리미엄<input id="premium" inputmode="numeric"></label>
+<label>ChatGPT 일반<input id="business" inputmode="numeric"></label><label>기타 회비 합계<input id="other" inputmode="numeric" placeholder="0"></label></article>
+<small>각 구독의 1인당 최종 회비를 입력하세요. 기타는 이름이 배정되지 않은 금액입니다.</small></section>
+<section><h2>③ 월 누적액</h2><p id="notice"></p><small>화면이 겹쳐도 동일한 이름과 금액은 한 번만 집계합니다. 불일치가 있으면 원본과 비교해 수정하세요.</small><div id="amounts"></div>
+<button hidden id="review">수정한 금액 검증 및 잠금</button><label><input type="checkbox" id="complete"> 앱의 조회 월과 전체 명단을 확인했습니다. 빈칸을 0원으로 처리합니다.</label></section>
+<div id="result" aria-live="polite"></div><section><h2>확인할 항목</h2><div id="report"></div></section>
+<button id="reset">월 입력만 비우기</button> <button id="wipe">명부까지 비우기</button>
+</div><script id="logic">
+function won(v){
+ const s=String(v).trim()
+ if(!s)return null
+ if(!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(s)||!Number.isSafeInteger(Number(s.replaceAll(',',''))))throw Error('금액은 원 단위 숫자로 입력하세요.')
+ return Number(s.replaceAll(',',''))
+}
+function audit(rows,fees,total,other,ready){
+ const issues=[], seen=new Set(), dupe=new Set()
+ const sum=rows.reduce((n,r)=>n+(won(r.value)??0),other)
+ for(const r of rows){
+  for(const k of ['bank','claude','chatgpt']){
+   if(!r[k])continue
+   const key=k+':'+r[k]
+   if(seen.has(key))dupe.add(key)
+   seen.add(key)
+  }
+ }
+ const final=ready&&total===sum
+ let matched=0
+ if(other)issues.push('기타 회비를 앱에서 확인하세요. '+other.toLocaleString()+'원')
+ for(const r of rows){
+  const who=r.bank||'이름 누락',paid=won(r.value)
+  if(!r.bank||['bank','claude','chatgpt'].some(k=>dupe.has(k+':'+r[k]))){issues.push(who+' · 이름 누락 또는 중복');continue}
+  if(r.tier==='?'||!['-','standard','premium'].includes(r.tier)||Boolean(r.claude)!==(r.tier!=='-')){issues.push(who+' · 구독 연결 확인');continue}
+  const a=r.claude?fees[r.tier]:0,b=r.chatgpt?fees.business:0
+  if(a==null||b==null){issues.push(who+' · 회비 미설정');continue}
+  if(paid===null&&!final)continue
+  const amount=paid??0,delta=amount-a-b
+  if(!delta){if(a+b>0)matched++;continue}
+  const label=[r.claude&&'Claude '+r.claude,r.chatgpt&&'ChatGPT '+r.chatgpt].filter(Boolean).join(' / ')
+  issues.push(who+' '+label+' · '+Math.abs(delta).toLocaleString('ko-KR')+'원 '+(delta>0?'초과':final?'부족':'차이 (잠정)'))
+ }
+ return {sum,issues,matched,final}
+}
+</script>
+<script>
+const $=id=>document.getElementById(id)
+const seed=null
+let rows=[]
+function node(tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;return n}
+function input(label,key,r,parent){
+ const box=node('label',label),x=node('input');x.value=r[key];x.autocomplete='off'
+ x.oninput=()=>{r[key]=x.value.trim();amounts()};box.append(x);parent.append(box)
+}
+function render(){
+ $('roster').replaceChildren()
+ rows.forEach((r,i)=>{
+  const box=node('article')
+  input('카카오뱅크 이름','bank',r,box)
+  const select=node('select')
+  for(const [v,t] of [['?','구독 미정'],['-','Claude 없음'],['standard','Claude 일반'],['premium','Claude 프리미엄']])select.add(new Option(t,v))
+  select.value=r.tier;select.onchange=()=>{r.tier=select.value;amounts()}
+  const label=node('label','Claude 좌석');label.append(select);box.append(label)
+  input('Claude 이름','claude',r,box);input('ChatGPT 이름','chatgpt',r,box)
+  const del=node('button','행 삭제');del.onclick=()=>{if(confirm('이 행과 입력액을 지울까요?')){rows.splice(i,1);render()}}
+  box.append(del);$('roster').append(box)
+ })
+ amounts()
+}
+function amounts(){
+ $('amounts').replaceChildren()
+ for(const r of rows){
+  const row=node('article');row.className='entry'
+  const label=node('b',r.bank||'이름 미설정')
+  label.append(node('small',[r.claude&&'Claude '+r.claude,r.chatgpt&&'ChatGPT '+r.chatgpt].filter(Boolean).join(' · ')))
+  const x=node('input');x.readOnly=window.scanLocked===true;x.inputMode='numeric';x.placeholder='미입력';x.autocomplete='off';x.value=r.value;x.setAttribute('aria-label',r.bank+' 누적액')
+  x.oninput=()=>{r.value=x.value;$('complete').checked=false;update()};row.append(label,x);$('amounts').append(row)
+ }
+ $('complete').checked=false;update()
+}
+function update(){
+ const out=$('result');out.className='';$('report').textContent=''
+ try{
+  const total=won($('total').value)
+  const data=audit(rows,{standard:won($('standard').value),premium:won($('premium').value),business:won($('business').value)},total,won($('other').value)??0,$('complete').checked&&!!$('month').value&&rows.length>0)
+  const diff=total-data.sum
+  out.textContent='입력 '+data.sum.toLocaleString('ko-KR')+'원 · '+(total===null?'상단 총액 필요':diff?Math.abs(diff).toLocaleString('ko-KR')+'원 '+(diff>0?'누락':'초과'):data.final?'합계 일치 · 개인별 일치 '+data.matched+'명':'합계 일치 · 월과 전체 명단 확인 필요')
+  out.className=data.final&&!data.issues.length?'ok':total!==null&&diff?'bad':''
+  $('report').textContent=data.issues.join('\n')||(data.final?'등록한 개인별 합계와 일치합니다. 구독사 출금은 별도로 확인하세요.':'검토 중입니다. 빈칸은 미입금으로 판정하지 않습니다.')
+ }catch(e){out.textContent=e.message;out.className='bad'}
+}
+function clearMonth(){
+ resetScan()
+ for(const id of ['month','standard','premium','business','total','other'])$(id).value=''
+ rows.forEach(r=>r.value='');$('notice').textContent='';amounts()
+}
+for(const id of ['standard','premium','business','total','other','month'])$(id).oninput=()=>{$('complete').checked=false;update()}
+$('complete').onchange=update
+$('add').onclick=()=>{rows.push({bank:'',claude:'',chatgpt:'',tier:'?',value:''});render()}
+$('save').onclick=()=>{
+ const blob=new Blob([JSON.stringify(rows.map(({bank,claude,chatgpt,tier})=>({bank,claude,chatgpt,tier})))],{type:'application/json'})
+ const a=node('a');a.href=URL.createObjectURL(blob);a.download='private-members.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+$('load').onchange=async()=>{
+ const f=$('load').files[0];if(!f)return
+ try{
+ const data=JSON.parse(await f.text())
+ if(!Array.isArray(data)||!data.length||!data.every(r=>['bank','claude','chatgpt','tier'].every(k=>typeof r[k]==='string')))throw Error()
+ if(rows.length&&!confirm('명부와 월 입력을 불러온 명부로 교체할까요?'))return
+ rows=data.map(r=>({...r,value:''}));clearMonth();render()
+ }catch{alert('이 화면에서 저장한 명부 JSON을 선택하세요.')}finally{$('load').value=''}
+}
+$('reset').onclick=()=>{if(confirm('이름 연결만 남길까요?'))clearMonth()}
+$('wipe').onclick=()=>{if(confirm('화면의 명부와 금액을 모두 지울까요?')){rows=[];clearMonth();render()}}
+if(seed){
+ rows=seed.rows.map(([bank,value])=>({bank,value,claude:'',chatgpt:'',tier:'?'}))
+ $('total').value=seed.total;$('notice').textContent='첨부 화면의 보이는 행만 옮겼습니다. 조회 월과 구독 연결을 확인하세요.'
+}else rows.push({bank:'',claude:'',chatgpt:'',tier:'?',value:''})
+render()
+</script></html>

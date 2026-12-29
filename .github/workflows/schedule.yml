@@ -13,6 +13,10 @@ on:
 
 jobs:
   notify:
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(vars.CHATGPT_ENABLED == 'true' && '["claude","chatgpt"]' || '["claude"]') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write   # surplus.json 자동 커밋용
@@ -35,6 +39,7 @@ jobs:
       - name: Run notifier (auto)
         working-directory: notifier
         env:
+          BILLING_SERVICE: ${{ matrix.service }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}

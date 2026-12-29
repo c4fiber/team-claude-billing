@@ -33,17 +33,18 @@ def post_billing_alert(
     deposits: DepositSnapshot,
     days_until_billing: int,
     billing_date_str: str,
-) -> None:
-    """결제 알림 메시지 발송 (버튼 포함, 시트 tier별 분담)."""
+    service_label: str,
+) -> dict:
+    """공지 갱신을 위한 Discord 메시지 참조와 회비 스냅샷 반환."""
     color = COLOR_WARN if days_until_billing <= 3 else COLOR_INFO
 
-    title = f"💰 {billing_date_str} 결제 알림 (D-{days_until_billing})"
+    title = f"💰 {service_label} · {billing_date_str} 결제 알림 (D-{days_until_billing})"
 
     # 인당 입금액 — tier별로 표시
     amount_lines = []
     if calc.standard.seat_count > 0:
         amount_lines.append(
-            f"**Standard ({calc.standard.seat_count}명)**: 인당 `{calc.standard.per_person_krw:,}원`"
+            f"**{'Business' if service_label == 'ChatGPT Business' else 'Standard'} ({calc.standard.seat_count}명)**: 인당 `{calc.standard.per_person_krw:,}원`"
         )
     if calc.premium.seat_count > 0:
         amount_lines.append(
@@ -88,32 +89,22 @@ def post_billing_alert(
         ],
         "footer": {
             "text": (
-                f"{deposits.month_key} • 본인 시트 종류 확인 후 입금 → [✅ 입금완료] 버튼 클릭"
+                f"{deposits.month_key} • 모임통장 송금 후 별도 신고 없이 대조 결과가 반영됩니다"
             ),
         },
     }
 
-    components = [
-        {
-            "type": 1,  # ACTION_ROW
-            "components": [
-                {
-                    "type": 2,  # BUTTON
-                    "style": 3,  # SUCCESS
-                    "label": "✅ 입금완료",
-                    "custom_id": "mark_paid",
-                },
-                {
-                    "type": 2,
-                    "style": 4,  # DANGER
-                    "label": "↩️ 취소",
-                    "custom_id": "unmark_paid",
-                },
-            ],
-        }
-    ]
-
-    _post_message(bot_token, channel_id, {"embeds": [embed], "components": components})
+    message = _post_message(bot_token, channel_id, {
+        "embeds": [embed], "components": [], "allowed_mentions": {"parse": []},
+    })
+    tiers = ({"business": calc.standard} if deposits.month_key.startswith("chatgpt:")
+             else {"standard": calc.standard, "premium": calc.premium})
+    return {
+        "cycle": deposits.month_key, "channel": channel_id, "message": message["id"],
+        "embed": embed,
+        "fees": {key: tier.per_person_krw for key, tier in tiers.items()},
+        "seats": {key: tier.seat_count for key, tier in tiers.items()},
+    }
 
 
 def post_monthly_report(
@@ -122,6 +113,7 @@ def post_monthly_report(
     fx_rate: float,
     fx_history_30d: list[tuple[str, float]],
     next_month_calc: BillingCalculation,
+    service_label: str,
 ) -> None:
     """매월 1일 환율 변동 + 다음 달 예상 리포트."""
     rates = [r for _, r in fx_history_30d]
@@ -137,7 +129,7 @@ def post_monthly_report(
     estimate_lines = []
     if next_month_calc.standard.seat_count > 0:
         estimate_lines.append(
-            f"Standard: `{next_month_calc.standard.per_person_krw:,}원`"
+            f"{'Business' if service_label == 'ChatGPT Business' else 'Standard'}: `{next_month_calc.standard.per_person_krw:,}원`"
         )
     if next_month_calc.premium.seat_count > 0:
         estimate_lines.append(
@@ -146,7 +138,7 @@ def post_monthly_report(
     next_month_estimate = " / ".join(estimate_lines) if estimate_lines else "-"
 
     embed = {
-        "title": "📈 월간 환율 리포트",
+        "title": f"📈 {service_label} · 월간 환율 리포트",
         "description": "이번 달 USD/KRW 변동 요약",
         "color": COLOR_INFO,
         "fields": [
@@ -175,12 +167,13 @@ def post_monthly_report(
 def _render_deposit_status(deposits: DepositSnapshot, total_seats: int) -> str:
     paid_count = deposits.paid_count
     if paid_count == 0:
-        return f"⬜ 0 / {total_seats} (아직 입금 체크 없음)"
+        return f"⬜ 0 / {total_seats} (입금 확인 대기)"
 
-    lines = [f"✅ {paid_count} / {total_seats}"]
+    lines = [f"✅ 입금 확인 {paid_count} / {total_seats}"]
     for name in deposits.paid_users:
         lines.append(f"  • {name}")
-    return "\n".join(lines)
+    text = "\n".join(lines)
+    return text if len(text) <= 1024 else lines[0]
 
 
 def post_rate_graph(
@@ -282,7 +275,7 @@ def _post_message_with_file(
     logger.info("Discord 파일 업로드 완료 (%s)", filename)
 
 
-def _post_message(bot_token: str, channel_id: str, payload: dict) -> None:
+def _post_message(bot_token: str, channel_id: str, payload: dict) -> dict:
     url = f"{DISCORD_API}/channels/{channel_id}/messages"
     headers = {
         "Authorization": f"Bot {bot_token}",
@@ -293,3 +286,4 @@ def _post_message(bot_token: str, channel_id: str, payload: dict) -> None:
         logger.error("Discord 메시지 발송 실패 (%d): %s", resp.status_code, resp.text)
         resp.raise_for_status()
     logger.info("Discord 메시지 발송 완료")
+    return resp.json()

@@ -13,9 +13,11 @@ KV 키 구조:
 from __future__ import annotations
 
 import os
+import json
+import math
 from dataclasses import dataclass
 
-from .kv_reader import fetch_config_int, fetch_config_float
+from .kv_reader import _fetch_kv_value, fetch_config_int, fetch_config_float
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,16 @@ class Config:
     safety_margin: float = 0.05  # 5% 안전 마진
     billing_day: int = 15        # 매월 결제일
 
+    service: str = "claude"
+
+    @property
+    def label(self):
+        return "ChatGPT Business" if self.service == "chatgpt" else "Claude Team"
+
+    @property
+    def rate_key(self):
+        return f"fx:locked_rate:{self.service}"
+
     @classmethod
     def from_env(cls) -> Config:
         """환경변수와 KV에서 설정을 로드합니다.
@@ -59,6 +71,36 @@ class Config:
         cf_account_id = req("CF_ACCOUNT_ID")
         cf_kv_namespace_id = req("CF_KV_NAMESPACE_ID")
         cf_api_token = req("CF_API_TOKEN")
+
+        service = os.getenv("BILLING_SERVICE", "claude")
+        if service not in ("claude", "chatgpt"):
+            raise ValueError("Unknown BILLING_SERVICE")
+        if service == "chatgpt":
+            raw = _fetch_kv_value(cf_account_id, cf_kv_namespace_id, cf_api_token, "config:chatgpt")
+            if not raw:
+                raise ValueError("config:chatgpt 설정을 확인하세요")
+            values = json.loads(raw)
+            for key in ("seats", "billing_day"):
+                if type(values[key]) is not int or values[key] <= 0:
+                    raise ValueError(key)
+            if values["billing_day"] > 31:
+                raise ValueError("billing_day")
+            for key in ("price_usd", "vat_rate", "safety_margin"):
+                value = values[key]
+                if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
+                    raise ValueError(key)
+            if not values["price_usd"] or max(values["vat_rate"], values["safety_margin"]) > 1:
+                raise ValueError("단가 또는 비율 오류")
+            return cls(
+                bot_token=os.getenv("DISCORD_BOT_TOKEN", ""),
+                channel_id=os.getenv("DISCORD_CHANNEL_ID", ""),
+                cf_account_id=cf_account_id, cf_kv_namespace_id=cf_kv_namespace_id,
+                cf_api_token=cf_api_token, koreaexim_api_key=req("KOREAEXIM_API_KEY"),
+                service=service, standard_seats=values["seats"], premium_seats=0,
+                standard_price_usd=values["price_usd"], premium_price_usd=0,
+                vat_rate=values["vat_rate"], safety_margin=values["safety_margin"],
+                billing_day=values["billing_day"],
+            )
 
         # KV에서 시트 구성과 가격을 일괄 조회
         # 운영 시 변경: docs/OPERATIONS.md 참고

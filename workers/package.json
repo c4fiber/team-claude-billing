@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:console": "python3 ../tools/ocr/build.py ../tools/ocr/node_modules console-dist/console.html --online",
+    "predev": "npm run build:console",
+    "predeploy": "npm run build:console",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "register-commands": "node --import tsx/esm src/register-commands.ts",

@@ -8,6 +8,7 @@
  *   (예: https://team-claude-billing.YOUR-SUBDOMAIN.workers.dev)
  */
 
+import { admin } from './settlement';
 import { verifyDiscordRequest } from './verify';
 import { handleInteraction } from './handlers';
 import {
@@ -19,6 +20,8 @@ import type { Env } from './handlers';
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    if (path === '/admin' || path.startsWith('/admin/')) return admin(request, env);
     // 헬스체크용 GET (선택적)
     if (request.method === 'GET') {
       return new Response('Team Claude Billing Bot is running.', {

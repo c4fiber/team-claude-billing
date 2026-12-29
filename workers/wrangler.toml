@@ -21,3 +21,8 @@ TIMEZONE = "Asia/Seoul"
 #   npx wrangler secret put DISCORD_PUBLIC_KEY
 #   npx wrangler secret put DISCORD_BOT_TOKEN
 #   npx wrangler secret put DISCORD_APP_ID
+
+[assets]
+directory = "./console-dist"
+binding = "ASSETS"
+run_worker_first = true

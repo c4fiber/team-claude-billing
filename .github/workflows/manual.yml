@@ -11,6 +11,11 @@ name: Manual Override
 on:
   workflow_dispatch:
     inputs:
+      service:
+        description: 구독 서비스 (both는 dry-run 전용)
+        type: choice
+        default: claude
+        options: [claude, chatgpt, both]
       mode:
         description: '실행 모드'
         required: true
@@ -49,6 +54,9 @@ jobs:
       - name: Run notifier
         working-directory: notifier
         env:
+          MODE: ${{ inputs.mode }}
+          FORCE_DAYS: ${{ inputs.force_days }}
+          BILLING_SERVICE: ${{ inputs.service }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
@@ -56,13 +64,23 @@ jobs:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           KOREAEXIM_API_KEY: ${{ secrets.KOREAEXIM_API_KEY }}
         run: |
-          MODE="${{ github.event.inputs.mode }}"
-          FORCE_DAYS="${{ github.event.inputs.force_days }}"
-          if [ -n "$FORCE_DAYS" ]; then
+          if [ "$BILLING_SERVICE" = both ]; then
+            test "$MODE" = dry-run || { echo "both는 dry-run 전용입니다"; exit 1; }
+            uv run python -m src.joint_preview
+          elif [ -n "$FORCE_DAYS" ]; then
             uv run python -m src.main --mode "$MODE" --force-days "$FORCE_DAYS"
           else
             uv run python -m src.main --mode "$MODE"
           fi
+
+      - name: Export monthly fees
+        if: inputs.service == 'both' && inputs.mode == 'dry-run'
+        uses: actions/upload-artifact@v4
+        with:
+          name: monthly-fees
+          path: notifier/monthly-fees.json
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Commit surplus history (if changed)
         run: |

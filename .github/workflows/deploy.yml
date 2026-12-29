@@ -1,0 +1,76 @@
+name: Deploy billing console
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: billing-production
+  cancel-in-progress: false
+jobs:
+  worker:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test and build
+        run: |
+          npm ci --prefix tools/ocr --ignore-scripts
+          node --test tools/ocr/test.cjs
+          cd workers
+          npm ci
+          npm run build:console
+          node_modules/.bin/tsc --noEmit
+          node --import tsx --test billing.test.ts
+      - name: Deploy existing Worker with protected console
+        working-directory: workers
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -eu
+          umask 077
+          tmp=$(mktemp --suffix=.json)
+          trap 'rm -f "$tmp"' EXIT
+          python3 - "$tmp" <<'PY'
+          import os, sys, json, tomllib
+          env=os.environ
+          config=tomllib.load(open("wrangler.toml","rb"))
+          assert config["kv_namespaces"][0]["id"]==env["CF_KV_NAMESPACE_ID"]
+          assert len(env["CONSOLE_PASSWORD"])>=24 and env["DISCORD_BOT_TOKEN"]
+          with open(sys.argv[1],"w") as out:
+              json.dump({k:env[k] for k in ("CONSOLE_PASSWORD","DISCORD_BOT_TOKEN")},out)
+          PY
+          unset CONSOLE_PASSWORD DISCORD_BOT_TOKEN
+          node_modules/.bin/wrangler deployments list --json > "$RUNNER_TEMP/before.json"
+          node_modules/.bin/wrangler deploy --keep-vars --secrets-file "$tmp"
+      - name: Verify domain and console
+        env:
+          CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64,os,urllib.request,urllib.error,time
+          url="https://team-claude-billing.ntdcoworks.com/admin"
+          auth="Basic "+base64.b64encode(("admin:"+os.environ["CONSOLE_PASSWORD"]).encode()).decode()
+          for _ in range(10):
+              try:
+                  urllib.request.urlopen(url,timeout=10)
+              except urllib.error.HTTPError as error:
+                  if error.code==401:
+                      with urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":auth}),timeout=20) as r:
+                          assert b"syncStatus" in r.read()
+                      print("Authenticated console OK")
+                      break
+              time.sleep(4)
+          else:
+              raise RuntimeError("Admin endpoint did not become ready")
+          PY

@@ -11,6 +11,7 @@ GitHub Actions에서 매일 실행되며, 결제일까지 남은 일수에 따�
 
 from __future__ import annotations
 
+from pathlib import Path
 import argparse
 import logging
 import sys
@@ -54,6 +55,9 @@ def main() -> int:
     args = parser.parse_args()
 
     cfg = Config.from_env()
+    if args.mode != "dry-run" and (not cfg.channel_id.strip() or not cfg.bot_token.strip()):
+        logger.error("%s 공지 채널 또는 봇 미설정. 발송을 중단합니다.", cfg.label)
+        return 1
     today = datetime.now(KST).date()
 
     if args.mode == "auto":
@@ -74,7 +78,7 @@ def run_auto(cfg: Config, today: date) -> int:
     """오늘 날짜 기준 적절한 알림 자동 트리거."""
     days_until = days_until_billing(today, cfg.billing_day)
 
-    if today.day == 1:
+    if today.day == 1 and days_until not in (7, 3):
         logger.info("매월 1일 — 월간 리포트 발송")
         return run_monthly_report(cfg, today)
 
@@ -107,7 +111,8 @@ def run_billing_alert(cfg: Config, today: date, days_until: int) -> int:
         except Exception as e:
             logger.warning("결제 알림 환율 그래프 발송 실패 (무시): %s", e)
 
-    history = load_history()
+    history = (load_history() if cfg.service == "claude" else
+               load_history(Path(__file__).resolve().parents[2] / "data/surplus-chatgpt.json"))
     carryover = previous_carryover(history)
 
     calc = calculate_billing(
@@ -122,12 +127,19 @@ def run_billing_alert(cfg: Config, today: date, days_until: int) -> int:
     )
 
     deposits = fetch_current_deposits(
+        cycle=f"{cfg.service}:{billing_date.isoformat()}",
+        expected=({"business": (calc.standard.seat_count, calc.standard.per_person_krw)}
+                  if cfg.service == "chatgpt" else {
+                      "standard": (calc.standard.seat_count, calc.standard.per_person_krw),
+                      "premium": (calc.premium.seat_count, calc.premium.per_person_krw),
+                  }),
         account_id=cfg.cf_account_id,
         namespace_id=cfg.cf_kv_namespace_id,
         api_token=cfg.cf_api_token,
     )
 
-    post_billing_alert(
+    notice = post_billing_alert(
+        service_label=cfg.label,
         bot_token=cfg.bot_token,
         channel_id=cfg.channel_id,
         calc=calc,
@@ -135,6 +147,10 @@ def run_billing_alert(cfg: Config, today: date, days_until: int) -> int:
         days_until_billing=days_until,
         billing_date_str=billing_date_str,
     )
+    key = f"notice:{billing_date:%Y-%m}:{cfg.service}:{notice['message']}"
+    logger.info("Discord 공지 등록 %s", key)
+    put_kv_value(cfg.cf_account_id, cfg.cf_kv_namespace_id, cfg.cf_api_token,
+                 key, json.dumps(notice, ensure_ascii=False))
 
     return 0
 
@@ -167,6 +183,7 @@ def run_monthly_report(cfg: Config, today: date) -> int:
         fx_rate=fx_rate,
         fx_history_30d=fx_history_30d,
         next_month_calc=estimate,
+        service_label=cfg.label,
     )
     return 0
 
@@ -232,7 +249,7 @@ def _get_or_lock_billing_rate(cfg: Config, billing_date: date, spot_rate: float)
     """
     billing_date_iso = billing_date.isoformat()
     locked = fetch_locked_billing_rate(
-        cfg.cf_account_id, cfg.cf_kv_namespace_id, cfg.cf_api_token, billing_date_iso,
+        cfg.cf_account_id, cfg.cf_kv_namespace_id, cfg.cf_api_token, billing_date_iso, cfg.rate_key,
     )
     if locked is not None:
         logger.info("이번 결제 주기(%s) 고정 환율 재사용: %.2f", billing_date_iso, locked)
@@ -241,7 +258,7 @@ def _get_or_lock_billing_rate(cfg: Config, billing_date: date, spot_rate: float)
     try:
         put_kv_value(
             cfg.cf_account_id, cfg.cf_kv_namespace_id, cfg.cf_api_token,
-            "fx:locked_rate", json.dumps({"billing_date": billing_date_iso, "rate": spot_rate}),
+            cfg.rate_key, json.dumps({"billing_date": billing_date_iso, "rate": spot_rate}),
         )
         logger.info("이번 결제 주기(%s) 환율 고정: %.2f", billing_date_iso, spot_rate)
     except Exception as e:
@@ -290,19 +307,20 @@ def _save_rate_snapshot_to_kv(
         logger.warning("KV 스냅샷 저장 실패 (무시): %s", e)
 
 
-def run_dry_run(cfg: Config, today: date) -> int:
-    """실제 발송 없이 계산 결과만 출력."""
+def preview_calculation(cfg: Config, today: date):
+    """실제 발송 없이 다음 회차를 계산한다."""
     fx_rate = fetch_usd_krw_rate(cfg.koreaexim_api_key)
 
     # 이번 결제 주기에 고정된 환율이 있으면 실제 billing-alert와 동일하게 그 값을 미리보기
     # (dry-run은 조회만 하고 KV에 새로 고정하지는 않음)
     billing_date = next_billing_date(today, cfg.billing_day)
     locked_rate = fetch_locked_billing_rate(
-        cfg.cf_account_id, cfg.cf_kv_namespace_id, cfg.cf_api_token, billing_date.isoformat(),
+        cfg.cf_account_id, cfg.cf_kv_namespace_id, cfg.cf_api_token, billing_date.isoformat(), cfg.rate_key,
     )
     effective_rate = locked_rate if locked_rate is not None else fx_rate
 
-    history = load_history()
+    history = (load_history() if cfg.service == "claude" else
+               load_history(Path(__file__).resolve().parents[2] / "data/surplus-chatgpt.json"))
     carryover = previous_carryover(history)
 
     calc = calculate_billing(
@@ -316,8 +334,14 @@ def run_dry_run(cfg: Config, today: date) -> int:
         carryover_krw=carryover,
     )
 
+    return billing_date, fx_rate, locked_rate, calc
+
+
+def run_dry_run(cfg: Config, today: date) -> int:
+    billing_date, fx_rate, locked_rate, calc = preview_calculation(cfg, today)
+    carryover = calc.carryover_krw
     print("=" * 50)
-    print(f"오늘: {today}")
+    print(f"{cfg.label} 결제일 {billing_date} / 오늘 {today}")
     print(
         f"시트: Standard {cfg.standard_seats}명 (${cfg.standard_price_usd}/시트) + "
         f"Premium {cfg.premium_seats}명 (${cfg.premium_price_usd}/시트)"

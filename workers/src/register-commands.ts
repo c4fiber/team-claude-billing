@@ -33,7 +33,9 @@ if (!APP_ID || !BOT_TOKEN) {
 const commands = [
   {
     name: 'status',
-    description: '이번 달 입금 현황을 조회합니다.',
+    description: '회차별 입금 확인 현황을 조회합니다.',
+    options: [{ type: 3, name: 'cycle', required: true,
+      description: '공지 하단 회차 예시 chatgpt:2027-01-15' }],
   },
   {
     name: 'rate',
