@@ -27,11 +27,22 @@ jobs:
           npm run build:console
           node_modules/.bin/tsc --noEmit
           node --import tsx --test billing.test.ts
+      - uses: astral-sh/setup-uv@v3
+      - name: Check Discord configuration without modifying messages
+        working-directory: notifier
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+          KOREAEXIM_API_KEY: ${{ secrets.KOREAEXIM_API_KEY }}
+        run: uv run --frozen --python 3.11 python -m src.activate
       - name: Deploy existing Worker with protected console
         working-directory: workers
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_DEPLOY_TOKEN || secrets.CF_API_TOKEN }}
           CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
@@ -74,3 +85,15 @@ jobs:
           else:
               raise RuntimeError("Admin endpoint did not become ready")
           PY
+
+      - name: Update status command and current cycle legacy notices
+        working-directory: notifier
+        env:
+          APPLY_DISCORD: 'yes'
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+          KOREAEXIM_API_KEY: ${{ secrets.KOREAEXIM_API_KEY }}
+        run: uv run --frozen --python 3.11 python -m src.activate

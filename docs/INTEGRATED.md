@@ -73,3 +73,7 @@ BILLING_SERVICE=claude uv run python -m src.link_notice 2027-01-30 MESSAGE_ID --
 ```
 
 기존 메시지에 있던 자가 신고는 확인된 입금으로 승격하지 않는다. 이전 공지의 버튼이 남아 있어도 새 Worker는 입력을 거절한다.
+
+## GitHub Actions 운영 배포
+
+main의 Deploy billing console 수동 실행을 우선 사용한다. CF_DEPLOY_TOKEN이 있으면 Worker 배포에 사용하며 미등록 시 CF_API_TOKEN을 사용한다. KV 읽기·쓰기는 기존 CF_API_TOKEN을 사용한다. CONSOLE_PASSWORD는 별도 GitHub Actions Secret이다. 인증된 콘솔 응답 확인 후 공유 채널의 /status와 최근 100개 메시지 중 현재 결제월 Claude 봇 공지만 전환한다. 다른 명령은 일괄 교체하지 않는다. 과거 회차는 자동으로 변경하지 않는다.

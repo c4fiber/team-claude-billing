@@ -49,7 +49,6 @@ def main():
     if not args.message.isdigit() or not cfg.channel_id.isdigit():
         parser.error("채널과 메시지 ID 확인 필요")
     url=f"{DISCORD_API}/channels/{cfg.channel_id}/messages/{args.message}"
-    auth=(cfg.cf_account_id,cfg.cf_kv_namespace_id,cfg.cf_api_token)
     with httpx.Client(headers={"Authorization":"Bot "+cfg.bot_token},timeout=10) as client:
         bot=client.get(DISCORD_API+"/users/@me").raise_for_status().json()
         msg=client.get(url).raise_for_status().json()
@@ -57,14 +56,20 @@ def main():
         print(ref["cycle"],ref["message"],ref["seats"],ref["fees"])
         if not args.apply:
             return
-        snapshot=fetch_current_deposits(*auth,cycle=ref["cycle"])
-        for field in ref["embed"]["fields"]:
-            if field["name"]=="현재 입금 현황":
-                field["value"]=_render_deposit_status(snapshot,sum(ref["seats"].values()))
-        key=f"notice:{args.date:%Y-%m}:{cfg.service}:{args.message}"
-        put_kv_value(*auth,key,json.dumps(ref,ensure_ascii=False))
-        client.patch(url,json={"embeds":[ref["embed"]],"components":[],
-                               "allowed_mentions":{"parse":[]}}).raise_for_status()
+        save_notice(client,cfg,args.date,ref)
+
+
+def save_notice(client,cfg,due,ref):
+    url=f"{DISCORD_API}/channels/{cfg.channel_id}/messages/{ref['message']}"
+    auth=(cfg.cf_account_id,cfg.cf_kv_namespace_id,cfg.cf_api_token)
+    snapshot=fetch_current_deposits(*auth,cycle=ref["cycle"])
+    for field in ref["embed"]["fields"]:
+        if field["name"]=="현재 입금 현황":
+            field["value"]=_render_deposit_status(snapshot,sum(ref["seats"].values()))
+    key=f"notice:{due:%Y-%m}:{cfg.service}:{ref['message']}"
+    put_kv_value(*auth,key,json.dumps(ref,ensure_ascii=False))
+    client.patch(url,json={"embeds":[ref["embed"]],"components":[],
+                           "allowed_mentions":{"parse":[]}}).raise_for_status()
 
 
 if __name__=="__main__":
